@@ -19,7 +19,7 @@ Next you'll want to install the main packages using pip.
 ``` pip install -e .```
 
 # Run a single model
-```python scripts/run.py experiment=$(EXP) $(ARGS)``
+```python scripts/run.py experiment=$(EXP) $(ARGS)```
 
 # Run a sweep
 ```python scripts/sweep.py experiment=$(EXP) $(ARGS)```
