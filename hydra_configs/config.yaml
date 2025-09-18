@@ -1,0 +1,17 @@
+defaults:
+  - expirement: deltaL_experiment
+  - _self_
+
+# Set where hydra writes job
+hydra:
+  run:
+    dir: runs/${now:%Y-%m-%d}/${now:%H-%M-%S}_${experiment.name}_${model.name}_${dataset.name}
+  sweep:
+    dir: multiruns/${now:%Y-%m-%d}
+    subdir: ${hydra.job.num}_${hydra.job.override_dirname}
+  job:
+    chdir: true
+
+# Enable Hydra to automatically resolve interpolations when reading config files
+oc:
+  resolve: true
