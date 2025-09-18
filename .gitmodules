@@ -1,0 +1,6 @@
+[submodule "src/SshUtils"]
+	path = src/SshUtils
+	url = https://github.com/eaamematsro/SshUtils.git
+[submodule "src/PlottingTools"]
+	path = src/PlottingTools
+	url = https://github.com/eaamematsro/PlottingTools.git
