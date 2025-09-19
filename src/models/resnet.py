@@ -1,0 +1,78 @@
+import torch
+import torch.nn as nn
+import torchvision
+from __future__ import annotations
+from typing import Any, Dict, Optional
+from .base import BaseModel, ModelConfig
+from .registry import register
+
+@register("resnet18")
+class ResNet18(BaseModel):
+    """ResNet-18 model."""
+
+    def __init__(self, config: ModelConfig):
+        super().__init__(config)
+
+        weighs = None
+        self.backbone = torchvision.models.resnet18(weights=weighs)
+
+        if config.num_classes is not None:
+            in_features = self.backbone.fc.in_features
+            self.backbone.fc = nn.Linear(in_features, config.num_classes)
+        self.configure_device_dtype()
+    
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x)
+    
+    @classmethod
+    def from_config(cls, cfg: Dict[str, Any]) -> ResNet18:
+        model_config = ModelConfig(
+            name="resnet18",
+            num_classes=cfg.get("num_classes", None),
+            pretrained=cfg.get("pretrained", False),
+            dtype=cfg.get("dtype", None),
+            device=cfg.get("device", None),
+        )
+        return cls(model_config)
+
+    def get_classifier(self) -> Optional[nn.Module]:
+        return self.backbone.fc
+    
+    def set_classifier(self, new_head: nn.Module) -> None:
+        self.backbone.fc = new_head
+
+@register("resnet34")
+class ResNet34(BaseModel):
+    """ResNet-34 model."""
+
+    def __init__(self, config: ModelConfig):
+        super().__init__(config)
+
+        weighs = None
+        self.backbone = torchvision.models.resnet34(weights=weighs)
+
+        if config.num_classes is not None:
+            in_features = self.backbone.fc.in_features
+            self.backbone.fc = nn.Linear(in_features, config.num_classes)
+        self.configure_device_dtype()
+    
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x)
+    
+    @classmethod
+    def from_config(cls, cfg: Dict[str, Any]) -> ResNet34:
+        model_config = ModelConfig(
+            name="resnet34",
+            num_classes=cfg.get("num_classes", None),
+            pretrained=cfg.get("pretrained", False),
+            dtype=cfg.get("dtype", None),
+            device=cfg.get("device", None),
+        )
+        return cls(model_config)
+
+    def get_classifier(self) -> Optional[nn.Module]:
+        return self.backbone.fc
+    
+    def set_classifier(self, new_head: nn.Module) -> None:
+        self.backbone.fc = new_head
+        
