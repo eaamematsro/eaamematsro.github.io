@@ -19,6 +19,6 @@ def test_build_resnet18():
     assert model._config.name == "resnet18"
     assert model._config.num_classes == 10
     assert isinstance(model, nn.Module)
-    head = model.get_output_head()
+    head = model.get_output_head() # type: ignore
     assert head is not None
     assert head.out_features == 10
