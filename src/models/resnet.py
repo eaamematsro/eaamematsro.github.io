@@ -40,7 +40,7 @@ class ResNet18(BaseModel):
         return self.backbone.fc
 
     def set_output_head(self, new_head: nn.Module) -> None:
-        self.backbone.fc = new_head
+        self.backbone.fc = new_head # type: ignore
 
 @register("resnet34")
 class ResNet34(BaseModel):
@@ -75,4 +75,4 @@ class ResNet34(BaseModel):
         return self.backbone.fc
 
     def set_output_head(self, new_head: nn.Module) -> None:
-        self.backbone.fc = new_head
+        self.backbone.fc = new_head # type: ignore

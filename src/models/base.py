@@ -25,7 +25,7 @@ class BaseModel(nn.Module):
 
     def __init__(self, config: ModelConfig):
         super().__init__()
-        self._config = config
+        self._config : ModelConfig = config
 
     # ---- Lifecycle helpers ----
     @classmethod
@@ -38,7 +38,7 @@ class BaseModel(nn.Module):
         device = None
 
         if getattr(self._config, "device", None):
-            device = torch.device(self._config.device)
+            device = torch.device(self._config.device) # type: ignore
             self.to(device)
         if getattr(self._config, "dtype", None):
             dtype_map = {
@@ -46,7 +46,7 @@ class BaseModel(nn.Module):
                 "float32": torch.float32,
                 "bfloat16": torch.bfloat16,
             }
-            dt = dtype_map.get(self._config.dtype, None)
+            dt = dtype_map.get(self._config.dtype, None) # type: ignore
             if dt is not None:
                 self.to(dtype=dt)
 
@@ -84,7 +84,7 @@ class BaseModel(nn.Module):
             param.requires_grad = True
 
     # ---- Parameter group helpers ----
-    def parameter_groups(self, weight_decay: float = 0) -> Tuple[list[dict], dict[dict]]:
+    def parameter_groups(self, weight_decay: float = 0) -> Tuple[list[dict], dict]:
         """Return parameter groups with sensible defaults for optimizers."""
         # TODO: Add groups for LoRA, etc.
 

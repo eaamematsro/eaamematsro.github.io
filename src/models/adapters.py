@@ -39,7 +39,9 @@ class LoRaAdapter(nn.Module):
 
 class InputSideAdapter(nn.Module):
     """ Input-side adapter inserted into the input side of a layer.
-    $$y = U \phi(V^\top x)$$
+
+    y = U φ(Vᵗ x)
+
     """
 
     def __init__(self, in_features: int, rank: int = 5, 
