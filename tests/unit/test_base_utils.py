@@ -1,3 +1,4 @@
+import torch
 from src.models.factory import build_model
 
 def test_parameter_groups_split_bias_bn():
@@ -14,5 +15,6 @@ def test_batchnorm_mode_switch():
     m = build_model(cfg, adapter_cfg=None)
     m.eval()
     m.set_batchnorm_model(train_bn=True)
-    bn_layers = [mod for mod in m.modules() if mod.__class__.__name__.lower().startswith("batchnorm")]
+    bn_layers = [mod for mod in m.modules() if isinstance(mod, 
+    (torch.nn.BatchNorm1d, torch.nn.BatchNorm2d, torch.nn.BatchNorm3d))]
     assert any(layer.training for layer in bn_layers)

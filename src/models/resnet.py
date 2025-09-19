@@ -36,8 +36,7 @@ class ResNet18(ResNetBase):
     def __init__(self, config: ModelConfig):
         super().__init__(config)
 
-        weights = None
-        self.backbone = torchvision.models.resnet18(weights=weights)
+        self.backbone = torchvision.models.resnet18(weights=None)
 
         if config.num_classes is not None:
             in_features = self.backbone.fc.in_features
@@ -62,8 +61,7 @@ class ResNet34(ResNetBase):
     def __init__(self, config: ModelConfig):
         super().__init__(config)
 
-        weights = None
-        self.backbone = torchvision.models.resnet34(weights=weights)
+        self.backbone = torchvision.models.resnet34(weights=None)
 
         if config.num_classes is not None:
             in_features = self.backbone.fc.in_features
