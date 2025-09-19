@@ -1,7 +1,8 @@
+from __future__ import annotations
+
 import torch
 import torch.nn as nn
 import torchvision
-from __future__ import annotations
 from typing import Any, Dict, Optional
 from .base import BaseModel, ModelConfig
 from .registry import register
@@ -21,9 +22,9 @@ class ResNet18(BaseModel):
             self.backbone.fc = nn.Linear(in_features, config.num_classes)
         self.configure_device_dtype()
     
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.backbone(x)
-    
+    def forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
+        return self.backbone(x, **kwargs)
+
     @classmethod
     def from_config(cls, cfg: Dict[str, Any]) -> ResNet18:
         model_config = ModelConfig(
@@ -35,10 +36,10 @@ class ResNet18(BaseModel):
         )
         return cls(model_config)
 
-    def get_classifier(self) -> Optional[nn.Module]:
+    def get_output_head(self) -> Optional[nn.Module]:
         return self.backbone.fc
-    
-    def set_classifier(self, new_head: nn.Module) -> None:
+
+    def set_output_head(self, new_head: nn.Module) -> None:
         self.backbone.fc = new_head
 
 @register("resnet34")
@@ -55,10 +56,10 @@ class ResNet34(BaseModel):
             in_features = self.backbone.fc.in_features
             self.backbone.fc = nn.Linear(in_features, config.num_classes)
         self.configure_device_dtype()
-    
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.backbone(x)
-    
+
+    def forward(self, x: torch.Tensor, **kwargs) -> torch.Tensor:
+        return self.backbone(x, **kwargs)
+
     @classmethod
     def from_config(cls, cfg: Dict[str, Any]) -> ResNet34:
         model_config = ModelConfig(
@@ -70,9 +71,8 @@ class ResNet34(BaseModel):
         )
         return cls(model_config)
 
-    def get_classifier(self) -> Optional[nn.Module]:
+    def get_output_head(self) -> Optional[nn.Module]:
         return self.backbone.fc
-    
-    def set_classifier(self, new_head: nn.Module) -> None:
+
+    def set_output_head(self, new_head: nn.Module) -> None:
         self.backbone.fc = new_head
-        

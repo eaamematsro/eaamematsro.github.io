@@ -17,7 +17,7 @@ class LoRaAdapter(nn.Module):
     LoRA: Low-Rank Adaptation of Large Language Models. arXiv preprint arXiv:2106.09685.
     """
 
-    def __init__(self, input_dim: int, output_dim: int, rank: int = 4, alpha: float = 1.0):
+    def __init__(self, input_dim: int, rank: int = 4, alpha: float = 1.0):
         super().__init__()
         self.rank = rank
         self.alpha = alpha
@@ -26,7 +26,7 @@ class LoRaAdapter(nn.Module):
         # Down projection
         self.down_proj = nn.Linear(input_dim, rank, bias=False)
         # Up projection
-        self.up_proj = nn.Linear(rank, output_dim, bias=False)
+        self.up_proj = nn.Linear(rank, input_dim, bias=False)
 
         # Initialize weights
         nn.init.kaiming_uniform_(self.down_proj.weight, a=math.sqrt(5))
