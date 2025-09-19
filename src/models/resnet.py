@@ -12,14 +12,13 @@ class ResNetBase(BaseModel):
 
     def __init__(self, config: ModelConfig):
         super().__init__(config)
-        self.config = config
         self.backbone: nn.Module = nn.Module()
 
     def configure_device_dtype(self):
-        if self.config.device is not None:
-            self.to(self.config.device)
-        if self.config.dtype is not None:
-            self.to(self.config.dtype)
+        if self._config.device is not None:
+            self.to(self._config.device)
+        if self._config.dtype is not None:
+            self.to(self._config.dtype)
 
     def get_output_head(self) -> Optional[nn.Module]:
         return self.backbone.fc # type: ignore
