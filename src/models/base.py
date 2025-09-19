@@ -84,7 +84,7 @@ class BaseModel(nn.Module):
             param.requires_grad = True
 
     # ---- Parameter group helpers ----
-    def parameter_groups(self, weight_decay: float = 0) -> Tuple[list[dict], dict]:
+    def parameter_groups(self, weight_decay: float = 0) -> Tuple[list[dict], dict[str, list[nn.Parameter]]]:
         """Return parameter groups with sensible defaults for optimizers."""
         # TODO: Add groups for LoRA, etc.
 
