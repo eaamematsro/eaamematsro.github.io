@@ -35,8 +35,8 @@ def make_run_dir(base_dir: str = 'runs',
                  experiment_name: str = 'deltaL',
                  model_name: str = 'ResNet-18',
                  dataset: str = 'CIFAR-10') -> Path:
-    date_time_stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    short_name = f"{model_name}_{dataset}_none".replace(" ", "").replace("-", "").lower()
+    date_time_stamp = datetime.now().strftime('%Y_%m_%d_%H%M%S')
+    short_name = f"{model_name}_{dataset}".replace(" ", "").replace("-", "").lower()
     run_dir = Path(base_dir) / f"{experiment_name}" / f"{date_time_stamp}_{short_name}"
     run_dir.mkdir(parents=True, exist_ok=True)
     return run_dir
@@ -65,6 +65,7 @@ def build_dataloaders(root, dataset_name: str, batch_size: int = 128, num_worker
     """Builds and returns train and test dataloaders for CIFAR-10 or CIFAR-100."""
     normalize = transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
     tfm = transforms.Compose([transforms.ToTensor(), transforms.Resize(224), normalize])
+
     if dataset_name == 'cifar10':
         train = torchvision.datasets.CIFAR10(root=root, train=True, download=True, transform=tfm)
         num_classes = 10
@@ -226,21 +227,9 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
 
     run_dir = make_run_dir(base_dir=base_dir, experiment_name=experiment_name, model_name=model, dataset=dataset)
     print(f"Run directory: {run_dir}")
-    summary = {
-            "norm_g2": 0, "gHg": 0, "trHC": 0,
-            "eta_star": 0,
-            "m": m, "repeats": repeats, "etas": etas,
-            "seed": seed, "trace_probes": trhc_probes,
-            "perex_batch": perex_batch,
-            "full_batch_estimate": full_batch_estimate,
-            "model": model, "dataset": dataset,
-        }
-
-    (run_dir/"deltaL_summary.json").write_text(json.dumps(summary,indent=2))
-    print("Saved outputs to", run_dir)
-    import pdb; pdb.set_trace()
     loader, num_classes = build_dataloaders(data_root, dataset, batch_size=m, num_workers=num_workers)
 
+    model_name = model.lower()
     model = build_model({"name": model, "num_classes": num_classes, "pretrained": False, "device": device})
     model = make_second_order_safe(model)
 
@@ -283,18 +272,18 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
         with open(run_dir/"deltaL_vs_eta.csv","w",newline="") as f:
             csv.writer(f).writerows(rows)
 
-        summary = {
-            "norm_g2": norm_g2, "gHg": gHg, "trHC": trHC,
-            "eta_star": eta_star(norm_g2, gHg, trHC, m),
-            "m": m, "repeats": repeats, "etas": etas,
-            "seed": seed, "trace_probes": trhc_probes,
-            "perex_batch": perex_batch,
-            "full_batch_estimate": full_batch_estimate,
-            "model": model, "dataset": dataset,
-        }
+    summary = {
+        "norm_g2": norm_g2, "gHg": gHg, "trHC": trHC,
+        "eta_star": eta_star(norm_g2, gHg, trHC, m),
+        "m": m, "repeats": repeats, "etas": etas,
+        "seed": seed, "trace_probes": trhc_probes,
+        "perex_batch": perex_batch,
+        "full_batch_estimate": full_batch_estimate,
+        "model": model_name, "dataset": dataset,
+    }
 
-        (run_dir/"deltaL_summary.json").write_text(json.dumps(summary,indent=2))
-        print("Saved outputs to", run_dir)
+    (run_dir/"deltaL_summary.json").write_text(json.dumps(summary,indent=2))
+    print("Saved outputs to", run_dir)
 
 if __name__ == "__main__":
     main()

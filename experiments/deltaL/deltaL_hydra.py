@@ -32,21 +32,22 @@ def hydra_main(cfg) -> None:
     # Call your experiment (ΔL vs theory)
 
     basedir = Path().home() / cfg_dict["experiment"]["dir"]["base"]
+
     deltaL_config = {
         "base_dir": basedir,
         "experiment_name": cfg_dict["experiment"]["name"],
-        "dataset": cfg_dict["experiment"]["data"]["name"],
-        "data_root": cfg_dict["experiment"]["data"]["root"],
-        "model": cfg_dict["experiment"]["model"]["name"],
-        "device": cfg_dict["experiment"]["train"]["device"],
-        "seed": cfg_dict["experiment"]["train"]["seed"],
-        "num_workers": cfg_dict["experiment"]["data"]["num_workers"],
-        "repeats": cfg_dict["experiment"]["probe"]["repeats"],
-        "etas": cfg_dict["experiment"]["probe"]["etas"],
-        "trhc_probes": cfg_dict["experiment"]["probe"]["trhc"]["probes"],
-        "perex_batch": cfg_dict["experiment"]["probe"]["trhc"]["per_ex_batch"],
-        "m": cfg_dict["experiment"]["probe"]["m"],
-        "full_batch_estimate": cfg_dict["experiment"]["probe"]["trhc"]["full_batch_estimate"],
+        "dataset": cfg_dict["experiment"]["experiment"]["data"]["name"],
+        "data_root": cfg_dict["experiment"]["experiment"]["data"]["root"],
+        "model": cfg_dict["experiment"]["experiment"]["model"]["name"],
+        "device": cfg_dict["experiment"]["experiment"]["train"]["device"],
+        "seed": cfg_dict["experiment"]["experiment"]["train"]["seed"],
+        "num_workers": cfg_dict["experiment"]["experiment"]["data"]["num_workers"],
+        "repeats": cfg_dict["experiment"]["experiment"]["probe"]["repeats"],
+        "etas": cfg_dict["experiment"]["experiment"]["probe"]["etas"],
+        "trhc_probes": cfg_dict["experiment"]["experiment"]["probe"]["trhc"]["probes"],
+        "perex_batch": cfg_dict["experiment"]["experiment"]["probe"]["trhc"]["per_ex_batch"],
+        "m": cfg_dict["experiment"]["experiment"]["probe"]["m"],
+        "full_batch_estimate": cfg_dict["experiment"]["experiment"]["probe"]["trhc"]["full_batch_estimate"],
     }
 
     deltaL_simulation(**deltaL_config)
