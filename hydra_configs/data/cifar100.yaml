@@ -1,3 +1,3 @@
 name: cifar100
-root: ./data/cifar
+root: /Users/elomamemastro/Documents/InputSideLowRank/data/cifar
 num_workers: 4

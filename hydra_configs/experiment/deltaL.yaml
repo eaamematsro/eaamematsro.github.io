@@ -1,17 +1,12 @@
 defaults:
   - /model@experiment.model: resnet18
-  - /data@experiment.data: cifar100
+  - /data@experiment.data: cifar10
   - /train@experiment.train: default
   - /adapter@experiment.adapter: none
+  - /probe@experiment.probe: fast
   - _self_
 
 package: experiment
-
-model:
-  # comes from /model: resnet18; override or add fields here if needed
-
-data:
-  # comes from /data: cifar100; override or add fields here if needed
 
 name: deltaL
 
@@ -21,15 +16,15 @@ dir:
 adapter:
   name: none
 
-probe:
-  m: 128
-  repeats: 200
-  etas: [5e-4,1e-3,2e-3,4e-3,8e-3, 1.6e-2,
-     3.2e-2, 6.4e-2, 1.28e-1, 2.56e-1]
-  trhc:
-    method: hutch
-    probes: 32
-    per_ex_batch: 256
-    full_batch_estimate: 50
+# probe:
+#   m: 128
+#   repeats: 200
+#   etas: [5e-4,1e-3,2e-3,4e-3,8e-3, 1.6e-2,
+#      3.2e-2, 6.4e-2, 1.28e-1, 2.56e-1]
+#   trhc:
+#     method: hutch
+#     probes: 32
+#     per_ex_batch: 256
+#     full_batch_estimate: 50
 
 tags: [deltaL, baseline]

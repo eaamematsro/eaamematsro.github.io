@@ -1,0 +1,8 @@
+m: 16
+repeats: 5
+etas: [1e-3, 2e-3, 4e-3, 8e-3]
+trhc:
+  method: hutch
+  probes: 8
+  per_ex_batch: 64
+  full_batch_estimate: 10
