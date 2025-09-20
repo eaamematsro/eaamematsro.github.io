@@ -1,0 +1,3 @@
+name: cifar100
+root: ./data/cifar
+num_workers: 4

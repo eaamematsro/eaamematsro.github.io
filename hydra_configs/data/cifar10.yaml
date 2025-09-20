@@ -1,0 +1,4 @@
+name: cifar10
+root: ././././data/cifar
+batch_size: 128
+num_workers: 4
