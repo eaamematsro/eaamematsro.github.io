@@ -14,7 +14,8 @@ def hvp(loss_fn, model, batch, vector: torch.Tensor) -> torch.Tensor:
         A tensor representing the Hessian-vector product.
     """
     # First, compute the gradient
-    loss = loss_fn(model, batch)
+    x, y = batch
+    loss = loss_fn(model(x), y)
     grads = torch.autograd.grad(loss, model.parameters(), create_graph=True)
     
     # Flatten the gradients into a single vector

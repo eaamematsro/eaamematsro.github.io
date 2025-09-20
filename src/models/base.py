@@ -36,6 +36,7 @@ class BaseModel(nn.Module):
     def configure_device_dtype(self,) -> None:
         """Move model to specified device and dtype."""
         device = None
+        self.device = device
 
         if getattr(self._config, "device", None):
             device = torch.device(self._config.device) # type: ignore

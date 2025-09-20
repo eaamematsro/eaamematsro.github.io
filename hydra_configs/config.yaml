@@ -1,11 +1,11 @@
 defaults:
-  - expirement: deltaL_experiment
+  - /experiment: deltaL
   - _self_
 
 # Set where hydra writes job
 hydra:
   run:
-    dir: runs/${now:%Y-%m-%d}/${now:%H-%M-%S}_${experiment.name}_${model.name}_${dataset.name}
+    dir: runs/hydra/${oc.select:experiment.name, NA}/${now:%H-%M-%S}_${oc.select:model.name, NA}_${oc.select:dataset.name, NA}
   sweep:
     dir: multiruns/${now:%Y-%m-%d}
     subdir: ${hydra.job.num}_${hydra.job.override_dirname}
