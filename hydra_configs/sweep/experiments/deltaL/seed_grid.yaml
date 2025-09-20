@@ -1,0 +1,6 @@
+# @package _global_
+hydra:
+  sweeper:
+    params:
+      +experiment.train.seed: range(0, 10)   # or "range(0,10)"
+    # "experiment.data": "cifar10,cifar100"  # optional

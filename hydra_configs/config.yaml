@@ -1,17 +1,16 @@
 defaults:
-  - /experiment: deltaL
+  - experiment: deltaL
+  - sweep/experiments/deltaL: seed_grid   # <-- mount here
   - _self_
 
-# Set where hydra writes job
 hydra:
   run:
-    dir: runs/hydra/${oc.select:experiment.name, NA}/${now:%H-%M-%S}_${oc.select:model.name, NA}_${oc.select:dataset.name, NA}
+    dir: runs/hydra/${oc.select:experiment.name,NA}/${now:%H-%M-%S}_${oc.select:experiment.model.name,NA}_${oc.select:experiment.data.name,NA}_seed${oc.select:experiment.train.seed,0}
   sweep:
     dir: multiruns/${now:%Y-%m-%d}
     subdir: ${hydra.job.num}_${hydra.job.override_dirname}
   job:
     chdir: true
 
-# Enable Hydra to automatically resolve interpolations when reading config files
 oc:
   resolve: true

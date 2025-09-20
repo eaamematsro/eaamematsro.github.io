@@ -1,13 +1,17 @@
 defaults:
-  - /data: cifar10
-  - /model: resnet18
-  - /train: default
-  - /adapter: none
+  - /model@experiment.model: resnet18
+  - /data@experiment.data: cifar100
+  - /train@experiment.train: default
+  - /adapter@experiment.adapter: none
   - _self_
 
+package: experiment
+
 model:
-  name: resnet18
-  pretrained: false
+  # comes from /model: resnet18; override or add fields here if needed
+
+data:
+  # comes from /data: cifar100; override or add fields here if needed
 
 name: deltaL
 
