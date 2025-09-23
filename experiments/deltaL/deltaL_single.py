@@ -13,8 +13,6 @@ import json
 import csv
 from datetime import datetime
 from pathlib import Path
-import pdb
-from unittest import loader
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -24,7 +22,6 @@ import numpy as np
 from src.models.factory import build_model
 from src.ops.hvp import hvp
 from src.ops.deltaL import expected_deltaL, eta_star
-import matplotlib.pyplot as plt
 
 # Utility functions
 
@@ -163,7 +160,6 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256, per_examp
         else:
             G = per_batch_grads(loss_fn, model, loader, batches=per_ex_batch)
 
-        pdb.set_trace()
         gbar = G.mean(dim=0, keepdim=True)
         Z = torch.empty(P, device=device, dtype=dtype).bernoulli_(0.5).mul_(2).add_(-1)
         X = (G - gbar)

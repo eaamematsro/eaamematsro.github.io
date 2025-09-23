@@ -17,7 +17,7 @@ def expected_deltaL(norm_g2: float, gHg: float, trHC: float, eta: float, m: int)
     """
     term1 = -eta * norm_g2
     term2 = 0.5 * eta**2 * gHg
-    term3 = 0.5 * eta**2 * trHC / m
+    term3 = 0.5 * eta**2 * trHC / (m - 1)
     return term1 + term2 + term3
 
 def eta_star(norm_g2: float, gHg: float, trHC: float, m: int) -> float:
