@@ -24,6 +24,7 @@ import numpy as np
 from src.models.factory import build_model
 from src.ops.hvp import hvp
 from src.ops.deltaL import expected_deltaL, eta_star
+import matplotlib.pyplot as plt
 
 # Utility functions
 
@@ -44,7 +45,7 @@ def make_run_dir(base_dir: str = 'runs',
     return run_dir
 
 def flatten_params(params):
-    return torch.cat([p.view(-1) for p in params])
+    return torch.cat([p.reshape(-1) for p in params])
 
 def make_second_order_safe(model):
     for name, module in model.named_modules():
@@ -103,7 +104,41 @@ def per_example_grads(loss_fn, model, batch):
         G[i] = torch.cat([g.reshape(-1) for g in grads]).detach()
     return G
 
-def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256):
+def per_batch_grads(loss_fn, model, loader, batches=10):
+    """Computes gradients on several batches and returns them as a matrix."""
+    device = next(model.parameters()).device
+    dtype = next(model.parameters()).dtype
+    params = [p for p in model.parameters() if p.requires_grad]
+    it = iter(loader)
+    G = []
+    for _ in range(batches):
+        try:
+            batch = next(it)
+        except StopIteration:
+            it = iter(loader)
+            batch = next(it)
+
+        x, y = batch
+        x, y = x.to(device), y.to(device)
+        model.zero_grad(set_to_none=True)
+
+        loss = loss_fn(model(x), y)
+        grads = torch.autograd.grad(loss, params, retain_graph=False)
+        g_flat = torch.cat([g.reshape(-1) for g in grads])
+        G.append(g_flat)
+    G = torch.stack(G, dim=0)
+    return G
+
+def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256, per_example: bool = False):
+    """Estimates tr(HC) using Hutchinson's method with per-example gradients.
+    Args:
+      loss_fn: loss function
+      model: neural network model
+      loader: dataloader for the training data
+      probes: number of Hutchinson probes
+      per_ex_batch: number of batches to use to estimate the gradient or the per-example gradients
+      per_example: if True, use per-example gradients; if False, use per-batch gradients
+    Returns:"""
     device = next(model.parameters()).device
     dtype = next(model.parameters()).dtype
     params = [p for p in model.parameters() if p.requires_grad]
@@ -118,13 +153,19 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256):
             it = iter(loader)
             batch = next(it)
         x, y = batch
-        if x.shape[0] > per_ex_batch:
-            x, y = x[:per_ex_batch], y[:per_ex_batch]
         batch = (x.to(device), y.to(device))
-        G = per_example_grads(loss_fn, model, batch)
+
+        if per_example:
+            if x.shape[0] > per_ex_batch:
+                x, y = x[:per_ex_batch], y[:per_ex_batch]
+            batch = (x.to(device), y.to(device))
+            G = per_example_grads(loss_fn, model, batch)
+        else:
+            G = per_batch_grads(loss_fn, model, loader, batches=per_ex_batch)
+
         pdb.set_trace()
         gbar = G.mean(dim=0, keepdim=True)
-        Z = torch.randn(P, device=device, dtype=dtype)
+        Z = torch.empty(P, device=device, dtype=dtype).bernoulli_(0.5).mul_(2).add_(-1)
         X = (G - gbar)
         alpha = X @ Z
         Cz = (alpha.unsqueeze(1) * X).mean(dim=0)
@@ -174,12 +215,14 @@ def main():
     ap.add_argument("--device", default="mps")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--m", type=int, default=32, help="SGD minibatch size")
-    ap.add_argument("--repeats", type=int, default=100)
+    ap.add_argument("--repeats", type=int, default=10)
     ap.add_argument("--etas", type=float, nargs="+", default=[5e-4,1e-3,2e-3,4e-3,8e-3, 1.6e-2,
      3.2e-2, 6.4e-2, 1.28e-1, 2.56e-1])
-    ap.add_argument("--trhc-probes", type=int, default=128)
-    ap.add_argument("--perex-batch", type=int, default=256)
+    ap.add_argument("--trhc-probes", type=int, default=32)
+    ap.add_argument("--perex-batch", type=int, default=50)
     ap.add_argument("--full-batch-estimate", type=int, default=50)
+    ap.add_argument("--quad-form-samples", type=int, default=16)
+
     args = ap.parse_args()
 
     simulation_arguments = {
@@ -197,12 +240,13 @@ def main():
         "trhc_probes": args.trhc_probes,
         "perex_batch": args.perex_batch,
         "full_batch_estimate": args.full_batch_estimate,
+        "quad_form_samples": args.quad_form_samples,
     }
 
     deltaL_simulation(**simulation_arguments)
 
 def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers, model, device, seed, m, 
-                      repeats, etas, trhc_probes, perex_batch, full_batch_estimate):
+                      repeats, etas, trhc_probes, perex_batch, full_batch_estimate, quad_form_samples):
     """Runs the deltaL experiment and saves results to disk.
     Args:
       base_dir: base directory to save results
@@ -219,6 +263,7 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
       trhc_probes: number of probes to estimate tr(HC)
       perex_batch: batch size for per-example-gradients when estimating tr(HC)
       full_batch_estimate: number of minibatches to use when estimating full-batch gradient g
+      quad_form_samples: number of minibatches to use when estimating g^T H g
     """
     set_random_seed(seed)
     if device == 'cuda' and not torch.cuda.is_available():
@@ -237,8 +282,9 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
     model_name = model.lower()
     model = build_model({"name": model, "num_classes": num_classes, "pretrained": False, "device": device})
     model = make_second_order_safe(model)
+    model.eval()
 
-    # Approx full-batch gradient g by averaging over several minibatches
+    # Approx full-batch gradient g (\bar{g}) by averaging over several minibatches
     params = [p for p in model.parameters() if p.requires_grad]
     g_acc = torch.zeros(sum(p.numel() for p in params), device=device, dtype=params[0].dtype)
     loss_fn = nn.CrossEntropyLoss()
@@ -251,67 +297,37 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
         if i >= full_batch_estimate - 1:
             break
 
-    g = g_acc / (full_batch_estimate) # estimate of the full-batch gradient
-    norm_g2 = float(torch.dot(g, g).item())
-    
-    # Method 1: Diagonal of covariance
-    # This is a rough estimate, but cheap and easy to compute
-    # here we'll estimate the mini-batch covariance matrix using an online estimator
-    mean_gradient = torch.zeros_like(g)
-    mean_squared_gradient = torch.zeros_like(g)
-    alpha = 0.5 # make this a tunable parameter later
-    buffer = [] # Buffer to store residuals
-    buffer_size = 100
-    cov_rank = 50
+    g_bar = g_acc / (full_batch_estimate) # estimate of the full-batch gradient
+    norm_g2 = float(torch.dot(g_bar, g_bar).item())
 
-    for i, (x, y) in enumerate(loader):
+    # Estimate g^T H g using K minibatches
+    hv_accumulated = torch.zeros_like(g_bar)
+    iter_loader = iter(loader)
+    batches_used = 0
+    for _ in range(quad_form_samples):
+        try:
+            x, y = next(iter_loader)
+        except StopIteration:
+            iter_loader = iter(loader)
+            x, y = next(iter_loader)
         x, y = x.to(device), y.to(device)
+        model.zero_grad(set_to_none=True)
         loss = loss_fn(model(x), y)
-        grads = torch.autograd.grad(loss, params, retain_graph=False)
-        mean_gradient = (1 - alpha) * mean_gradient + alpha * flatten_params(grads).detach()
-        mean_squared_gradient = (1 - alpha) * mean_squared_gradient + alpha * (flatten_params(grads).detach() ** 2)
-        residual = flatten_params(grads).detach() - mean_gradient
-        buffer.append(residual)
 
-        if len(buffer) > buffer_size:
-            Y = torch.stack(buffer, dim=1)  # Shape: (buffer_size, P)
+        grad_b = torch.autograd.grad(loss, params, create_graph=True)
 
-            u_batch, s_batch, vh_batch = torch.svd_lowrank(Y, q=cov_rank, niter=1)
+        grad_b_flat = torch.cat([gi.reshape(-1) for gi in grad_b]) # flat gradient of the current batch
+        hv_target = torch.dot(grad_b_flat, g_bar.detach())
+        hv_b = torch.autograd.grad(hv_target, params, retain_graph=False)
+        hv_accumulated += flatten_params(hv_b).detach()
+        batches_used += 1
+    assert batches_used > 0, "No batches were used to estimate gHg!"
+    gHg = float(torch.dot(g_bar, hv_accumulated / batches_used).item())
 
-                # Take the top k singular vectors
-            U_low_rank = u_batch @ torch.diag(s_batch)
-            pdb.set_trace()
+    # Estimate tr(HC) using Hutchinson's method with per-example gradients
 
-            buffer = [] # Clear the buffer
-
-    diag_C = mean_squared_gradient - mean_gradient**2
-    
-
-    # Method 2: Low-rank covariance
-    U = torch.zeros((sum(p.numel() for p in params), cov_rank), device=device, dtype=params[0].dtype)
-    num_samples = 0
-    for i, (x, y) in enumerate(loader):
-        x, y = x.to(device), y.to(device)
-        loss = loss_fn(model(x), y)
-        grads = torch.autograd.grad(loss, params, retain_graph=False)
-        g_i = flatten_params(grads).detach()
-        diff = (g_i - mean_gradient).unsqueeze(1)  # Column vector
-        
-        pdb.set_trace()
-
-
-    # Use a single minibatch to compute gHg
-    x0, y0 = next(iter(loader))
-    x0, y0 = x0.to(device), y0.to(device)
-    model.zero_grad(set_to_none=True)
-    L = loss_fn(model(x0), y0)
-    g_list = torch.autograd.grad(L, params, create_graph=True)
-    g_flat = torch.cat([gi.reshape(-1) for gi in g_list])
-    Hv_list = torch.autograd.grad(g_flat, params, grad_outputs=g, retain_graph=False)
-    Hv_flat = torch.cat([h.reshape(-1) for h in Hv_list])
-    gHg = float(torch.dot(g, Hv_flat).item())
-
-    trHC = estimate_trHC(loss_fn, model, loader, probes=trhc_probes, per_ex_batch=perex_batch)
+    trHC = estimate_trHC(loss_fn, model, loader, probes=trhc_probes, per_ex_batch=perex_batch,
+                         per_example=False)
 
     rows = [("eta","expected_deltaL","empirical_mean","empirical_se")]
     for eta in etas:
