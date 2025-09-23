@@ -13,6 +13,8 @@ import json
 import csv
 from datetime import datetime
 from pathlib import Path
+import pdb
+from unittest import loader
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -36,8 +38,8 @@ def make_run_dir(base_dir: str = 'runs',
                  model_name: str = 'ResNet-18',
                  dataset: str = 'CIFAR-10') -> Path:
     date_time_stamp = datetime.now().strftime('%Y_%m_%d_%H%M%S')
-    short_name = f"{model_name}_{dataset}".replace(" ", "").replace("-", "").lower()
-    run_dir = Path(base_dir) / f"{experiment_name}" / f"{date_time_stamp}_{short_name}"
+    short_name = f"{dataset}/{model_name}/none".replace(" ", "").replace("-", "").lower()
+    run_dir = Path(base_dir) / f"{experiment_name}" / short_name /f"{date_time_stamp}"
     run_dir.mkdir(parents=True, exist_ok=True)
     return run_dir
 
@@ -108,6 +110,7 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256):
     P = sum(p.numel() for p in params)
     it = iter(loader)
     acc = 0.0
+
     for _ in range(probes):
         try:
             batch = next(it)
@@ -119,6 +122,7 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256):
             x, y = x[:per_ex_batch], y[:per_ex_batch]
         batch = (x.to(device), y.to(device))
         G = per_example_grads(loss_fn, model, batch)
+        pdb.set_trace()
         gbar = G.mean(dim=0, keepdim=True)
         Z = torch.randn(P, device=device, dtype=dtype)
         X = (G - gbar)
@@ -197,7 +201,8 @@ def main():
 
     deltaL_simulation(**simulation_arguments)
 
-def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers, model, device, seed, m, repeats, etas, trhc_probes, perex_batch, full_batch_estimate):
+def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers, model, device, seed, m, 
+                      repeats, etas, trhc_probes, perex_batch, full_batch_estimate):
     """Runs the deltaL experiment and saves results to disk.
     Args:
       base_dir: base directory to save results
@@ -233,7 +238,7 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
     model = build_model({"name": model, "num_classes": num_classes, "pretrained": False, "device": device})
     model = make_second_order_safe(model)
 
-    # Approx full-batch gradient g
+    # Approx full-batch gradient g by averaging over several minibatches
     params = [p for p in model.parameters() if p.requires_grad]
     g_acc = torch.zeros(sum(p.numel() for p in params), device=device, dtype=params[0].dtype)
     loss_fn = nn.CrossEntropyLoss()
@@ -246,8 +251,54 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
         if i >= full_batch_estimate - 1:
             break
 
-    g = g_acc / (full_batch_estimate)
+    g = g_acc / (full_batch_estimate) # estimate of the full-batch gradient
     norm_g2 = float(torch.dot(g, g).item())
+    
+    # Method 1: Diagonal of covariance
+    # This is a rough estimate, but cheap and easy to compute
+    # here we'll estimate the mini-batch covariance matrix using an online estimator
+    mean_gradient = torch.zeros_like(g)
+    mean_squared_gradient = torch.zeros_like(g)
+    alpha = 0.5 # make this a tunable parameter later
+    buffer = [] # Buffer to store residuals
+    buffer_size = 100
+    cov_rank = 50
+
+    for i, (x, y) in enumerate(loader):
+        x, y = x.to(device), y.to(device)
+        loss = loss_fn(model(x), y)
+        grads = torch.autograd.grad(loss, params, retain_graph=False)
+        mean_gradient = (1 - alpha) * mean_gradient + alpha * flatten_params(grads).detach()
+        mean_squared_gradient = (1 - alpha) * mean_squared_gradient + alpha * (flatten_params(grads).detach() ** 2)
+        residual = flatten_params(grads).detach() - mean_gradient
+        buffer.append(residual)
+
+        if len(buffer) > buffer_size:
+            Y = torch.stack(buffer, dim=1)  # Shape: (buffer_size, P)
+
+            u_batch, s_batch, vh_batch = torch.svd_lowrank(Y, q=cov_rank, niter=1)
+
+                # Take the top k singular vectors
+            U_low_rank = u_batch @ torch.diag(s_batch)
+            pdb.set_trace()
+
+            buffer = [] # Clear the buffer
+
+    diag_C = mean_squared_gradient - mean_gradient**2
+    
+
+    # Method 2: Low-rank covariance
+    U = torch.zeros((sum(p.numel() for p in params), cov_rank), device=device, dtype=params[0].dtype)
+    num_samples = 0
+    for i, (x, y) in enumerate(loader):
+        x, y = x.to(device), y.to(device)
+        loss = loss_fn(model(x), y)
+        grads = torch.autograd.grad(loss, params, retain_graph=False)
+        g_i = flatten_params(grads).detach()
+        diff = (g_i - mean_gradient).unsqueeze(1)  # Column vector
+        
+        pdb.set_trace()
+
 
     # Use a single minibatch to compute gHg
     x0, y0 = next(iter(loader))
@@ -266,7 +317,7 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
     for eta in etas:
         exp_dL = expected_deltaL(norm_g2, gHg, trHC, eta, m)
         emp_mean, emp_std, samples = empirical_deltaL(loss_fn, model, loader, eta, repeats)
-        rows.append((eta, exp_dL, emp_mean, emp_std, samples))
+        rows.append(eta, exp_dL, emp_mean, emp_std, samples)
         print(f"η={eta:g} theory={exp_dL:.4e} empirical={emp_mean:.4e} ± {emp_std / samples**0.5:.1e}")
 
         with open(run_dir/"deltaL_vs_eta.csv","w",newline="") as f:

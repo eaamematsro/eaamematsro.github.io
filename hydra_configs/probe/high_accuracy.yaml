@@ -5,5 +5,5 @@ etas: [5e-4,1e-3,2e-3,4e-3,8e-3, 1.6e-2,
 trhc:
   method: hutch
   probes: 64
-  per_ex_batch: 256
+  per_ex_batch: 518
   full_batch_estimate: 100
