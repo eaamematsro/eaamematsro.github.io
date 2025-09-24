@@ -13,6 +13,7 @@ import json
 import csv
 from datetime import datetime
 from pathlib import Path
+import pdb
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
@@ -22,6 +23,8 @@ import numpy as np
 from src.models.factory import build_model
 from src.ops.hvp import hvp
 from src.ops.deltaL import expected_deltaL, eta_star
+from src.PlottingTools.plotting_functions import make_axis_nice, set_plt_params
+import matplotlib.pyplot as plt
 
 # Utility functions
 
@@ -68,15 +71,18 @@ def build_dataloaders(root, dataset_name: str, batch_size: int = 128, num_worker
 
     if dataset_name == 'cifar10':
         train = torchvision.datasets.CIFAR10(root=root, train=True, download=True, transform=tfm)
+        test = torchvision.datasets.CIFAR10(root=root, train=False, download=True, transform=tfm)
         num_classes = 10
     elif dataset_name == 'cifar100':
         train = torchvision.datasets.CIFAR100(root=root, train=True, download=True, transform=tfm)
+        test = torchvision.datasets.CIFAR100(root=root, train=False, download=True, transform=tfm)
         num_classes = 100
     else:
         raise ValueError(f"Unsupported dataset: {dataset_name}")
-    dataloader = DataLoader(train, batch_size=batch_size, shuffle=True, num_workers=num_workers)
-    
-    return dataloader, num_classes
+    train_loader = DataLoader(train, batch_size=batch_size, shuffle=True, num_workers=num_workers)
+    test_loader = DataLoader(test, batch_size=2 * batch_size, shuffle=False, num_workers=num_workers)
+
+    return train_loader, num_classes, test_loader
 
 @torch.no_grad()
 def eval_loss(loss_fn, model, batch):
@@ -126,15 +132,14 @@ def per_batch_grads(loss_fn, model, loader, batches=10):
     G = torch.stack(G, dim=0)
     return G
 
-def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256, per_example: bool = False):
+def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256):
     """Estimates tr(HC) using Hutchinson's method with per-example gradients.
     Args:
       loss_fn: loss function
       model: neural network model
       loader: dataloader for the training data
       probes: number of Hutchinson probes
-      per_ex_batch: number of batches to use to estimate the gradient or the per-example gradients
-      per_example: if True, use per-example gradients; if False, use per-batch gradients
+      per_ex_batch: number of batches to use to estimate the per-example gradients
     Returns:"""
     device = next(model.parameters()).device
     dtype = next(model.parameters()).dtype
@@ -142,7 +147,7 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256, per_examp
     P = sum(p.numel() for p in params)
     it = iter(loader)
     acc = 0.0
-
+    
     for _ in range(probes):
         try:
             batch = next(it)
@@ -152,37 +157,57 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256, per_examp
         x, y = batch
         batch = (x.to(device), y.to(device))
 
-        if per_example:
-            if x.shape[0] > per_ex_batch:
-                x, y = x[:per_ex_batch], y[:per_ex_batch]
-            batch = (x.to(device), y.to(device))
-            G = per_example_grads(loss_fn, model, batch)
-        else:
-            G = per_batch_grads(loss_fn, model, loader, batches=per_ex_batch)
+        if x.shape[0] > per_ex_batch:
+            x, y = x[:per_ex_batch], y[:per_ex_batch]
+        batch = (x.to(device), y.to(device))
 
+        # estimate gradient covariance using per-example gradients
+        G = per_example_grads(loss_fn, model, batch)
         gbar = G.mean(dim=0, keepdim=True)
+
         Z = torch.empty(P, device=device, dtype=dtype).bernoulli_(0.5).mul_(2).add_(-1)
         X = (G - gbar)
         alpha = X @ Z
-        Cz = (alpha.unsqueeze(1) * X).mean(dim=0)
+        Cz = (alpha.unsqueeze(1) * X).sum(dim=0) / (X.shape[0] - 1)
         Hv = hvp(loss_fn,model, batch, Cz)
         acc += float(Z.dot(Hv).item())
     return acc / probes
 
-def empirical_deltaL(loss_fn, model, loader, eta, repeats: int = 10):
+def empirical_deltaL(loss_fn, model, eta, root: str, dataset_name: str, repeats: int = 10, batch_size: int = 256, test_loader=None):
     device = next(model.parameters()).device
     params = [p for p in model.parameters() if p.requires_grad]
     theta0 = [p.detach().clone().to(device) for p in params]
+    if test_loader is None:
+         train_loader, _, test_loader = build_dataloaders(root, dataset_name, batch_size=batch_size)
+    else:
+        train_loader, _, _ = build_dataloaders(root, dataset_name, batch_size)
     delta_losses = []
-    it = iter(loader)
+    it = iter(train_loader)
+    test_it = iter(test_loader)
+    x_test, y_test = next(test_it)
+    x_test, y_test = x_test.to(device), y_test.to(device)
     for _ in range(repeats):
+        model.eval()
+
+        # evaluate the initial loss on the test set
+        with torch.no_grad():
+            # evaluate the initial loss on the test set
+            L0 = eval_loss(loss_fn, model, (x_test, y_test))
+
+        model.train()
         try:
             x, y = next(it)
         except StopIteration:
-            it = iter(loader)
+            it = iter(train_loader)
             x, y = next(it)
+
         x, y = x.to(device), y.to(device)
-        L0 = eval_loss(loss_fn, model, (x, y))
+
+        
+        # limit the batch size to the specified batch_size if needed
+        assert x.shape[0] == batch_size, f"Batch size of the dataloader {x.shape[0]} does not match the specified batch_size {batch_size}"
+
+        
         for p in model.parameters():
             if p.grad is not None:
                 p.grad = None
@@ -193,8 +218,11 @@ def empirical_deltaL(loss_fn, model, loader, eta, repeats: int = 10):
             for p in model.parameters():
                 if p.grad is not None:
                     p -= eta * p.grad
-        
-        L1 = eval_loss(loss_fn, model, (x, y))
+        # Evaluate the new loss on the test set
+        model.eval()
+        with torch.no_grad():
+            # evaluate the initial loss on the test set
+            L1 = eval_loss(loss_fn, model, (x_test, y_test))
         delta_losses.append(L1 - L0)
         with torch.no_grad():
             for p, p0 in zip(model.parameters(), theta0):
@@ -207,15 +235,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dataset", default="cifar10", choices=["cifar10","cifar100"])
     ap.add_argument("--data-root", default="./data/cifar")
-    ap.add_argument("--model", default="resnet18")
-    ap.add_argument("--device", default="mps")
+    ap.add_argument("--model", default="resnet18", choices=["resnet18","resnet34"])
+    ap.add_argument("--device", default="mps", choices=["cpu","cuda","mps"])
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--m", type=int, default=32, help="SGD minibatch size")
-    ap.add_argument("--repeats", type=int, default=10)
-    ap.add_argument("--etas", type=float, nargs="+", default=[5e-4,1e-3,2e-3,4e-3,8e-3, 1.6e-2,
-     3.2e-2, 6.4e-2, 1.28e-1, 2.56e-1])
+    ap.add_argument("--ms", type=int, default=[2, 4, 8, 16,], help="SGD minibatch sizes") # 32, 64, 128
+    ap.add_argument("--m", type=int, default=128, help="batch size for estimating tr(HC)")
+    ap.add_argument("--repeats", type=int, default=20)
+    ap.add_argument("--eta", type=float, nargs="+", default=1e-4)
     ap.add_argument("--trhc-probes", type=int, default=32)
-    ap.add_argument("--perex-batch", type=int, default=50)
+    ap.add_argument("--perex-batch", type=int, default=256)
     ap.add_argument("--full-batch-estimate", type=int, default=50)
     ap.add_argument("--quad-form-samples", type=int, default=16)
 
@@ -230,9 +258,10 @@ def main():
         "model": args.model,
         "device": args.device,
         "seed": args.seed,
+        "ms": args.ms,
         "m": args.m,
         "repeats": args.repeats,
-        "etas": args.etas,
+        "eta": args.eta,
         "trhc_probes": args.trhc_probes,
         "perex_batch": args.perex_batch,
         "full_batch_estimate": args.full_batch_estimate,
@@ -241,8 +270,8 @@ def main():
 
     deltaL_simulation(**simulation_arguments)
 
-def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers, model, device, seed, m, 
-                      repeats, etas, trhc_probes, perex_batch, full_batch_estimate, quad_form_samples):
+def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers, model, device, seed, ms, m,
+                      repeats, eta, trhc_probes, perex_batch, full_batch_estimate, quad_form_samples):
     """Runs the deltaL experiment and saves results to disk.
     Args:
       base_dir: base directory to save results
@@ -253,9 +282,10 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
       model: 'resnet18' or 'resnet34'
       device: 'cpu', 'cuda', or 'mps'
       seed: random seed
-      m: SGD minibatch size for deltaL probes
+      ms: list of SGD minibatch sizes for deltaL probes
+      m: batch size for estimating tr(HC)
       repeats: number of random trials per eta
-      etas: list of learning rates to probe
+      eta: learning rate of the model
       trhc_probes: number of probes to estimate tr(HC)
       perex_batch: batch size for per-example-gradients when estimating tr(HC)
       full_batch_estimate: number of minibatches to use when estimating full-batch gradient g
@@ -273,7 +303,8 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
 
     run_dir = make_run_dir(base_dir=base_dir, experiment_name=experiment_name, model_name=model, dataset=dataset)
     print(f"Run directory: {run_dir}")
-    loader, num_classes = build_dataloaders(data_root, dataset, batch_size=m, num_workers=num_workers)
+    train_loader, num_classes, test_loader = build_dataloaders(data_root, dataset, batch_size=m, num_workers=num_workers)
+    dataset_size = len(train_loader.dataset)
 
     model_name = model.lower()
     model = build_model({"name": model, "num_classes": num_classes, "pretrained": False, "device": device})
@@ -285,7 +316,7 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
     g_acc = torch.zeros(sum(p.numel() for p in params), device=device, dtype=params[0].dtype)
     loss_fn = nn.CrossEntropyLoss()
 
-    for i, (x, y) in enumerate(loader):
+    for i, (x, y) in enumerate(train_loader):
         x, y = x.to(device), y.to(device)
         loss = loss_fn(model(x), y)
         grads = torch.autograd.grad(loss, params, retain_graph=False)
@@ -298,13 +329,13 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
 
     # Estimate g^T H g using K minibatches
     hv_accumulated = torch.zeros_like(g_bar)
-    iter_loader = iter(loader)
+    iter_loader = iter(train_loader)
     batches_used = 0
     for _ in range(quad_form_samples):
         try:
             x, y = next(iter_loader)
         except StopIteration:
-            iter_loader = iter(loader)
+            iter_loader = iter(train_loader)
             x, y = next(iter_loader)
         x, y = x.to(device), y.to(device)
         model.zero_grad(set_to_none=True)
@@ -322,23 +353,46 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
 
     # Estimate tr(HC) using Hutchinson's method with per-example gradients
 
-    trHC = estimate_trHC(loss_fn, model, loader, probes=trhc_probes, per_ex_batch=perex_batch,
-                         per_example=False)
+    trHC = estimate_trHC(loss_fn, model, train_loader, probes=trhc_probes, per_ex_batch=perex_batch)
 
-    rows = [("eta","expected_deltaL","empirical_mean","empirical_se")]
-    for eta in etas:
-        exp_dL = expected_deltaL(norm_g2, gHg, trHC, eta, m)
-        emp_mean, emp_std, samples = empirical_deltaL(loss_fn, model, loader, eta, repeats)
-        rows.append(eta, exp_dL, emp_mean, emp_std, samples)
-        print(f"η={eta:g} theory={exp_dL:.4e} empirical={emp_mean:.4e} ± {emp_std / samples**0.5:.1e}")
+    rows: list[tuple] = [("eta","expected_deltaL","empirical_mean","empirical_se", "repeats", "batch_size")]
+    predicted_change_in_losses = []
+    change_in_losses = []
+    change_in_losses_sem = []
+    for batch_size in ms:
+        exp_dL = expected_deltaL(norm_g2, gHg, trHC, eta, batch_size, dataset_size)
+        emp_mean, emp_std, samples = empirical_deltaL(loss_fn, model, eta, data_root, dataset, repeats, batch_size, test_loader=test_loader)
+        rows.append((eta, exp_dL, emp_mean, emp_std, samples, batch_size))
+        print(f"m={batch_size:g} theory={exp_dL:.4e} empirical={emp_mean:.4e} ± {emp_std / samples**0.5:.1e}")
+        predicted_change_in_losses.append(exp_dL)
+        change_in_losses.append(emp_mean)
+        change_in_losses_sem.append(emp_std / samples**0.5)
 
         with open(run_dir/"deltaL_vs_eta.csv","w",newline="") as f:
             csv.writer(f).writerows(rows)
-
+    
+    set_plt_params(style='fast')
+    plt.figure(figsize=(6,4), layout='constrained')
+    plt.plot(ms, predicted_change_in_losses, marker='o', label='Predicted ΔL', color='steelblue')
+    plt.plot(ms, change_in_losses, marker='x', label='Empirical ΔL', color='firebrick')
+    plt.fill_between(ms, np.array(change_in_losses) - np.array(change_in_losses_sem),
+                     np.array(change_in_losses) + np.array(change_in_losses_sem), alpha=0.5,
+                     color='firebrick')
+    plt.xscale('log')
+    plt.yscale('symlog')
+    plt.hlines(0, min(ms), max(ms), colors='k', linestyles='dashed')
+    plt.xlim(min(ms), max(ms))
+    plt.xlabel('Minibatch Size (m)')
+    plt.ylabel('Change in Loss (ΔL)')
+    plt.title('Change in Loss (ΔL) vs Minibatch Size (m)')
+    plt.legend()
+    make_axis_nice()
+    plt.pause(1)
+    pdb.set_trace()
     summary = {
         "norm_g2": norm_g2, "gHg": gHg, "trHC": trHC,
-        "eta_star": eta_star(norm_g2, gHg, trHC, m),
-        "m": m, "repeats": repeats, "etas": etas,
+        "eta_star": eta_star(norm_g2, gHg, trHC, ms, dataset_size),
+        "m": ms, "repeats": repeats, "eta": eta,
         "seed": seed, "trace_probes": trhc_probes,
         "perex_batch": perex_batch,
         "full_batch_estimate": full_batch_estimate,
