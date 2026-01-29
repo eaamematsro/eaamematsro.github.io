@@ -173,6 +173,84 @@ def estimate_trHC(loss_fn, model, loader, probes=32, per_ex_batch=256):
         acc += float(Z.dot(Hv).item())
     return acc / probes
 
+def estimate_trHC_perexample(
+    loss_fn,
+    model,
+    loader,
+    probes: int = 64,        # Hutch probes
+    examples: int = 256,    # total per-example grads per probe (across batches)
+    hvp_batches: int = 32,   # minibatches to average per HVP (population H)
+):
+    """
+    Estimates tr(H C) with C = Cov[g_i] (per-example covariance).
+    Returns a scalar (no 1/m scaling). Apply WR/WOR scaling outside for C_m.
+    """
+    device = next(model.parameters()).device
+    dtype  = next(model.parameters()).dtype
+    params = [p for p in model.parameters() if p.requires_grad]
+    P = sum(p.numel() for p in params)
+
+    model.eval()  # freeze BN/Dropout; turn off augmentations in the dataset
+
+    def _flatten(ts):
+        return torch.cat([t.reshape(-1) for t in ts if t is not None])
+
+    def avg_Hv(v: torch.Tensor) -> torch.Tensor:
+        """Hv ≈ (1/K) Σ_b H_b v via Pearlmutter; averages over fresh minibatches."""
+        v = v.detach()
+        acc = torch.zeros_like(v)
+        it2 = iter(loader)
+        for _ in range(hvp_batches):
+            try:
+                xb, yb = next(it2)
+            except StopIteration:
+                it2 = iter(loader); xb, yb = next(it2)
+            xb, yb = xb.to(device), yb.to(device)
+            Lb = loss_fn(model(xb), yb)  # reduction="mean"
+            gb = torch.autograd.grad(Lb, params, create_graph=True)
+            gb_flat = _flatten(gb)      # carries graph
+            dot = torch.dot(gb_flat, v)
+            Hv_b = torch.autograd.grad(dot, params)  # second backward
+            acc += _flatten(Hv_b).detach()
+        return acc / hvp_batches
+
+    def collect_perexample_rows(r: int) -> torch.Tensor:
+        """Return centered per-example gradient matrix X ∈ R^{r×P}."""
+        rows, seen = [], 0
+        it1 = iter(loader)
+        while seen < r:
+            try:
+                xb, yb = next(it1)
+            except StopIteration:
+                it1 = iter(loader); xb, yb = next(it1)
+            xb, yb = xb.to(device), yb.to(device)
+            logits = model(xb)
+            losses = torch.nn.functional.cross_entropy(logits, yb, reduction="none")
+            for j in range(len(losses)):
+                model.zero_grad(set_to_none=True)
+                losses[j].backward(retain_graph=True)
+                g_flat = _flatten([p.grad for p in params])
+                rows.append(g_flat.detach().clone())
+                seen += 1
+                if seen >= r:
+                    break
+        G = torch.stack(rows, dim=0)         # (r, P)
+        gbar = G.mean(0, keepdim=True)
+        X = G - gbar                         # centered per-example grads u_i
+        return X
+
+    acc = 0.0
+    for _ in range(probes):
+        # Hutchinson: tr(HC) = E_z[z^T H (C z)], with Cz = X^T(Xz)/(r-1)
+        X = collect_perexample_rows(examples)   # (r, P)
+        r = X.size(0)
+        z = torch.empty(P, device=device, dtype=dtype).bernoulli_(0.5).mul_(2).add_(-1)
+        Cz = (X.T @ (X @ z)) / (r - 1)         # unbiased covariance application
+        HCz = avg_Hv(Cz)                       # population HVP (averaged)
+        acc += float(z @ HCz)
+
+    return acc / probes   # ≈ tr(H C)  (per-example)
+
 def empirical_deltaL(loss_fn, model, eta, root: str, dataset_name: str, repeats: int = 10, batch_size: int = 256, test_loader=None):
     device = next(model.parameters()).device
     params = [p for p in model.parameters() if p.requires_grad]
@@ -230,45 +308,6 @@ def empirical_deltaL(loss_fn, model, eta, root: str, dataset_name: str, repeats:
     
     arr = np.array(delta_losses)
     return float(arr.mean()), float(arr.std()), len(arr)
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="cifar10", choices=["cifar10","cifar100"])
-    ap.add_argument("--data-root", default="./data/cifar")
-    ap.add_argument("--model", default="resnet18", choices=["resnet18","resnet34"])
-    ap.add_argument("--device", default="mps", choices=["cpu","cuda","mps"])
-    ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--ms", type=int, default=[2, 4, 8, 16,], help="SGD minibatch sizes") # 32, 64, 128
-    ap.add_argument("--m", type=int, default=128, help="batch size for estimating tr(HC)")
-    ap.add_argument("--repeats", type=int, default=20)
-    ap.add_argument("--eta", type=float, nargs="+", default=1e-4)
-    ap.add_argument("--trhc-probes", type=int, default=32)
-    ap.add_argument("--perex-batch", type=int, default=256)
-    ap.add_argument("--full-batch-estimate", type=int, default=50)
-    ap.add_argument("--quad-form-samples", type=int, default=16)
-
-    args = ap.parse_args()
-
-    simulation_arguments = {
-        "base_dir": "./runs",
-        "experiment_name": "deltaL",
-        "num_workers": 4,
-        "dataset": args.dataset,
-        "data_root": args.data_root,
-        "model": args.model,
-        "device": args.device,
-        "seed": args.seed,
-        "ms": args.ms,
-        "m": args.m,
-        "repeats": args.repeats,
-        "eta": args.eta,
-        "trhc_probes": args.trhc_probes,
-        "perex_batch": args.perex_batch,
-        "full_batch_estimate": args.full_batch_estimate,
-        "quad_form_samples": args.quad_form_samples,
-    }
-
-    deltaL_simulation(**simulation_arguments)
 
 def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers, model, device, seed, ms, m,
                       repeats, eta, trhc_probes, perex_batch, full_batch_estimate, quad_form_samples):
@@ -401,6 +440,46 @@ def deltaL_simulation(base_dir, experiment_name, dataset, data_root, num_workers
 
     (run_dir/"deltaL_summary.json").write_text(json.dumps(summary,indent=2))
     print("Saved outputs to", run_dir)
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dataset", default="cifar10", choices=["cifar10","cifar100"])
+    ap.add_argument("--data-root", default="./data/cifar")
+    ap.add_argument("--model", default="resnet18", choices=["resnet18","resnet34"])
+    ap.add_argument("--device", default="mps", choices=["cpu","cuda","mps"])
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--ms", type=int, default=[2, 4, 8, 16, 32], help="SGD minibatch sizes") # 32, 64, 128
+    ap.add_argument("--m", type=int, default=128, help="batch size for estimating tr(HC)")
+    ap.add_argument("--repeats", type=int, default=200)
+    ap.add_argument("--eta", type=float, nargs="+", default=1e-5)
+    ap.add_argument("--trhc-probes", type=int, default=32)
+    ap.add_argument("--perex-batch", type=int, default=64)
+    ap.add_argument("--full-batch-estimate", type=int, default=50)
+    ap.add_argument("--quad-form-samples", type=int, default=16)
+
+    args = ap.parse_args()
+
+    simulation_arguments = {
+        "base_dir": "./runs",
+        "experiment_name": "deltaL",
+        "num_workers": 4,
+        "dataset": args.dataset,
+        "data_root": args.data_root,
+        "model": args.model,
+        "device": args.device,
+        "seed": args.seed,
+        "ms": args.ms,
+        "m": args.m,
+        "repeats": args.repeats,
+        "eta": args.eta,
+        "trhc_probes": args.trhc_probes,
+        "perex_batch": args.perex_batch,
+        "full_batch_estimate": args.full_batch_estimate,
+        "quad_form_samples": args.quad_form_samples,
+    }
+
+    deltaL_simulation(**simulation_arguments)
+
 
 if __name__ == "__main__":
     main()
