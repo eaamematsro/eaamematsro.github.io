@@ -1,0 +1,19 @@
+{
+    "name": "GridWorld2D",
+    "height": 25,
+    "width": 25,
+    "sequence_length": 64,
+    "state_noise_scale": 0.01,
+    "observation_size": 4,
+    "obs_frequency": 5,
+    "loss": {
+        "hc_contrastive_weight": 0.0,
+        "ec_contrastive_weight": 0.0
+    },
+    "context": {
+        "context_stay_prob": 0.95,
+        "num_contexts": 2,
+        "min_context_length": 10,
+        "num_context_clusters": 2
+    }
+}

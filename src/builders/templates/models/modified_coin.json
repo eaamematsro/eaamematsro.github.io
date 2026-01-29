@@ -1,0 +1,32 @@
+{
+    "name": "ModifiedCoinArchitecture",
+    "type": "ModifiedCoinArchitecture",
+    "blocks": {
+    "entorhinal_cortex": {
+        "type": "ema",
+        "input_sizes": [10],
+        "input_names": ["thalamic_input"],
+        "output_size": 20,
+        "hidden_size": 50,
+        "activation": "tanh",
+        "tau": 2
+    },
+    "hippocampus": {
+        "type": "mlp",
+        "input_sizes": [5],
+        "input_names": ["entorhinal_cortex"],
+        "hidden_layers": [100, 50],
+        "activation": "relu"
+    },
+    "thalamus": {
+        "type": "mlp",
+        "input_sizes": [15, 15],
+        "input_names": ["environment_input", "hippocampus"],
+        "hidden_layers": [100, 50],
+        "activation": "relu"
+    }
+    },
+"output_size": 1,
+"activation": "relu",
+"dtype": "float32"
+}

@@ -4,3 +4,6 @@
 [submodule "src/PlottingTools"]
 	path = src/PlottingTools
 	url = https://github.com/eaamematsro/PlottingTools.git
+[submodule "src/expdb"]
+	path = src/expdb
+	url = git@github.com:eaamematsro/expdb.git
